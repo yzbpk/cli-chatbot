@@ -22,11 +22,31 @@ const form = reactive({
   note: '',
 })
 
+const errors = reactive({
+  studentId: '',
+  name: '',
+  url: '',
+})
+
 const submitted = computed(() => records.value.length)
 const remaining = computed(() => course.total - submitted.value)
 const rate = computed(() => Math.round((submitted.value / course.total) * 100))
 
+const typeCounts = computed(() => {
+  const counts = { 个人主页: 0, 聊天机器人: 0, 其他: 0 }
+  for (const record of records.value) {
+    counts[record.type] += 1
+  }
+  return counts
+})
+
 function submitForm() {
+  errors.studentId = form.studentId ? '' : '请输入学号'
+  errors.name = form.name ? '' : '请输入姓名'
+  errors.url = form.url ? '' : '请输入项目地址'
+
+  if (errors.studentId || errors.name || errors.url) return
+
   records.value.push({
     id: nextId++,
     studentId: form.studentId,
@@ -44,6 +64,9 @@ function resetForm() {
   form.url = ''
   form.type = '个人主页'
   form.note = ''
+  errors.studentId = ''
+  errors.name = ''
+  errors.url = ''
 }
 
 function removeRecord(id) {
@@ -86,25 +109,44 @@ function clearRecords() {
       <p v-else-if="rate === 100">全员提交完成，辛苦了！</p>
       <p v-else>还有 {{ remaining }} 位同学未提交。</p>
       <p v-show="submitted > 0" class="hint">已经有人提交了，继续保持。</p>
+      <div class="type-stats">
+        <span>个人主页 {{ typeCounts['个人主页'] }}</span>
+        <span>聊天机器人 {{ typeCounts['聊天机器人'] }}</span>
+        <span>其他 {{ typeCounts['其他'] }}</span>
+      </div>
     </section>
 
     <section class="card">
       <h2>提交作业</h2>
       <form class="form" @submit.prevent="submitForm">
-        <input v-model.trim="form.studentId" placeholder="学号（必填）" required />
-        <input v-model.trim="form.name" placeholder="姓名（必填）" required />
-        <input v-model.trim="form.url" placeholder="项目地址（必填）" required />
-        <select v-model="form.type">
-          <option value="个人主页">个人主页</option>
-          <option value="聊天机器人">聊天机器人</option>
-          <option value="其他">其他</option>
-        </select>
-        <textarea
-          v-model="form.note"
-          maxlength="100"
-          rows="2"
-          placeholder="备注（选填）"
-        ></textarea>
+        <div class="field">
+          <input v-model.trim="form.studentId" placeholder="学号（必填）" />
+          <p v-if="errors.studentId" class="error">{{ errors.studentId }}</p>
+        </div>
+        <div class="field">
+          <input v-model.trim="form.name" placeholder="姓名（必填）" />
+          <p v-if="errors.name" class="error">{{ errors.name }}</p>
+        </div>
+        <div class="field">
+          <input v-model.trim="form.url" placeholder="项目地址（必填）" />
+          <p v-if="errors.url" class="error">{{ errors.url }}</p>
+        </div>
+        <div class="field">
+          <select v-model="form.type">
+            <option value="个人主页">个人主页</option>
+            <option value="聊天机器人">聊天机器人</option>
+            <option value="其他">其他</option>
+          </select>
+        </div>
+        <div class="field">
+          <textarea
+            v-model="form.note"
+            maxlength="100"
+            rows="2"
+            placeholder="备注（选填）"
+          ></textarea>
+          <span class="counter">{{ form.note.length }}/100</span>
+        </div>
         <button type="submit">提交作业</button>
       </form>
     </section>
@@ -248,6 +290,39 @@ a:hover {
 
 .form textarea {
   resize: vertical;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.error {
+  margin: 0 !important;
+  color: #c0392b;
+  font-size: 0.8rem;
+}
+
+.counter {
+  align-self: flex-end;
+  color: #9aa4b2;
+  font-size: 0.75rem;
+}
+
+.type-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.type-stats span {
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: #f2f4f7;
+  color: #556;
+  font-size: 0.82rem;
 }
 
 button {
