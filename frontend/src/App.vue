@@ -29,8 +29,8 @@ const errors = reactive({
 })
 
 const submitted = computed(() => records.value.length)
-const remaining = computed(() => course.total - submitted.value)
-const rate = computed(() => Math.round((submitted.value / course.total) * 100))
+const remaining = computed(() => Math.max(0, course.total - submitted.value))
+const rate = computed(() => Math.min(100, Math.round((submitted.value / course.total) * 100)))
 
 const typeCounts = computed(() => {
   const counts = { 个人主页: 0, 聊天机器人: 0, 其他: 0 }
@@ -40,6 +40,10 @@ const typeCounts = computed(() => {
   return counts
 })
 
+function clearError(field) {
+  errors[field] = ''
+}
+
 function submitForm() {
   errors.studentId = form.studentId ? '' : '请输入学号'
   errors.name = form.name ? '' : '请输入姓名'
@@ -47,7 +51,8 @@ function submitForm() {
 
   if (errors.studentId || errors.name || errors.url) return
 
-  records.value.push({
+  // 新记录放在最前面，方便刚提交完就看到
+  records.value.unshift({
     id: nextId++,
     studentId: form.studentId,
     name: form.name,
@@ -120,41 +125,74 @@ function clearRecords() {
       <h2>提交作业</h2>
       <form class="form" @submit.prevent="submitForm">
         <div class="field">
-          <input v-model.trim="form.studentId" placeholder="学号（必填）" />
+          <label for="studentId">学号</label>
+          <input
+            id="studentId"
+            v-model.trim="form.studentId"
+            :class="{ invalid: errors.studentId }"
+            placeholder="例如：2024001"
+            @input="clearError('studentId')"
+          />
           <p v-if="errors.studentId" class="error">{{ errors.studentId }}</p>
         </div>
+
         <div class="field">
-          <input v-model.trim="form.name" placeholder="姓名（必填）" />
+          <label for="name">姓名</label>
+          <input
+            id="name"
+            v-model.trim="form.name"
+            :class="{ invalid: errors.name }"
+            placeholder="例如：张三"
+            @input="clearError('name')"
+          />
           <p v-if="errors.name" class="error">{{ errors.name }}</p>
         </div>
+
         <div class="field">
-          <input v-model.trim="form.url" placeholder="项目地址（必填）" />
+          <label for="url">项目地址</label>
+          <input
+            id="url"
+            v-model.trim="form.url"
+            :class="{ invalid: errors.url }"
+            placeholder="例如：https://github.com/用户名/项目"
+            @input="clearError('url')"
+          />
           <p v-if="errors.url" class="error">{{ errors.url }}</p>
         </div>
+
         <div class="field">
-          <select v-model="form.type">
+          <label for="type">作业类型</label>
+          <select id="type" v-model="form.type">
             <option value="个人主页">个人主页</option>
             <option value="聊天机器人">聊天机器人</option>
             <option value="其他">其他</option>
           </select>
         </div>
+
         <div class="field">
+          <label for="note">备注（选填）</label>
           <textarea
+            id="note"
             v-model="form.note"
             maxlength="100"
             rows="2"
-            placeholder="备注（选填）"
+            placeholder="想对老师说的话"
           ></textarea>
-          <span class="counter">{{ form.note.length }}/100</span>
+          <span class="counter" :class="{ full: form.note.length >= 100 }">
+            {{ form.note.length }}/100
+          </span>
         </div>
+
         <button type="submit">提交作业</button>
       </form>
     </section>
 
     <section class="card">
       <div class="list-head">
-        <h2>提交记录</h2>
-        <button type="button" class="ghost" @click="clearRecords">清空</button>
+        <h2>提交记录（{{ submitted }}）</h2>
+        <button type="button" class="ghost" :disabled="records.length === 0" @click="clearRecords">
+          清空
+        </button>
       </div>
       <ul v-if="records.length" class="records">
         <li v-for="record in records" :key="record.id" class="record">
@@ -167,7 +205,7 @@ function clearRecords() {
           <button type="button" class="delete" @click="removeRecord(record.id)">删除</button>
         </li>
       </ul>
-      <p v-else>暂无提交记录。</p>
+      <p v-else class="empty">暂无提交记录</p>
     </section>
   </div>
 </template>
@@ -179,6 +217,7 @@ function clearRecords() {
   padding: 2rem 1rem 3rem;
   color: #2c3340;
   font-family: system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  line-height: 1.6;
 }
 
 .page-header {
@@ -198,7 +237,7 @@ h1 {
 }
 
 .date {
-  margin-top: 0.25rem !important;
+  margin-top: 0.15rem !important;
   font-size: 0.9rem;
 }
 
@@ -213,13 +252,18 @@ h2 {
   border-radius: 10px;
   background: #fff;
   box-shadow: 0 1px 2px rgb(16 24 40 / 4%);
+  transition: box-shadow 0.2s ease;
+}
+
+.card:hover {
+  box-shadow: 0 6px 18px rgb(16 24 40 / 6%);
 }
 
 .card + .card {
   margin-top: 1rem;
 }
 
-.card p {
+.card > p {
   margin: 0 0 0.5rem;
 }
 
@@ -250,7 +294,7 @@ a:hover {
   height: 100%;
   width: 0;
   background: #9aa4b2;
-  transition: width 0.3s ease;
+  transition: width 0.35s ease, background-color 0.35s ease;
 }
 
 .bar.doing {
@@ -265,9 +309,35 @@ a:hover {
   color: #2f9e7f;
 }
 
+.type-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+}
+
+.type-stats span {
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: #f2f4f7;
+  color: #556;
+  font-size: 0.82rem;
+}
+
 .form {
   display: grid;
-  gap: 0.6rem;
+  gap: 0.75rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.field label {
+  color: #556;
+  font-size: 0.85rem;
 }
 
 .form input,
@@ -279,23 +349,35 @@ a:hover {
   background: #fff;
   color: inherit;
   font: inherit;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.form input:hover,
+.form select:hover,
+.form textarea:hover {
+  border-color: #b9c0cb;
 }
 
 .form input:focus,
 .form select:focus,
 .form textarea:focus {
   border-color: #42b883;
-  outline: 2px solid rgb(66 184 131 / 20%);
+  outline: none;
+  box-shadow: 0 0 0 3px rgb(66 184 131 / 18%);
+}
+
+.form input.invalid,
+.form textarea.invalid {
+  border-color: #e08b84;
+}
+
+.form input.invalid:focus,
+.form textarea.invalid:focus {
+  box-shadow: 0 0 0 3px rgb(192 57 43 / 12%);
 }
 
 .form textarea {
   resize: vertical;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
 }
 
 .error {
@@ -310,35 +392,33 @@ a:hover {
   font-size: 0.75rem;
 }
 
-.type-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
-
-.type-stats span {
-  padding: 0.2rem 0.6rem;
-  border-radius: 999px;
-  background: #f2f4f7;
-  color: #556;
-  font-size: 0.82rem;
+.counter.full {
+  color: #c0392b;
 }
 
 button {
   justify-self: start;
-  padding: 0.5rem 1rem;
+  padding: 0.5rem 1.1rem;
   border: none;
   border-radius: 6px;
   background: #42b883;
   color: #fff;
   font: inherit;
   cursor: pointer;
-  transition: background 0.2s ease;
+  transition: background-color 0.2s ease, transform 0.1s ease;
 }
 
 button:hover {
   background: #369b6f;
+}
+
+button:active {
+  transform: translateY(1px);
+}
+
+button:focus-visible {
+  outline: 2px solid #2f9e7f;
+  outline-offset: 2px;
 }
 
 .list-head {
@@ -363,6 +443,15 @@ button.ghost {
 
 button.ghost:hover {
   background: #f2f4f7;
+}
+
+button.ghost:disabled {
+  color: #b9c0cb;
+  cursor: not-allowed;
+}
+
+button.ghost:disabled:hover {
+  background: transparent;
 }
 
 .records {
@@ -404,6 +493,12 @@ button.ghost:hover {
   font-size: 0.85rem;
 }
 
+.empty {
+  margin: 0;
+  color: #9aa4b2;
+  font-size: 0.9rem;
+}
+
 button.delete {
   flex-shrink: 0;
   padding: 0.25rem 0.6rem;
@@ -433,6 +528,10 @@ button.delete:hover {
   .record {
     flex-direction: column;
     gap: 0.5rem;
+  }
+
+  button {
+    justify-self: stretch;
   }
 }
 </style>
