@@ -1,5 +1,11 @@
 # 智能式AI对话机器人
 
+> **第七次作业（Vue）就在当前分支**：班级作业提交板
+>
+> - 代码位置：[`frontend/src/App.vue`](frontend/src/App.vue)（单文件实现，未拆组件、未接后端）
+> - 启动：`cd frontend` → `npm install` → `npm run dev` → 打开 http://localhost:5173
+> - 功能：提交进度与完成率、按作业类型统计、表单校验与错误提示、备注 100 字计数、记录列表 / 删除 / 清空、卡片式响应式样式
+
 用 Python 编写的大模型对话程序：既可以在命令行里聊天，也可以作为 FastAPI 服务提供 HTTP 接口，支持多轮会话、流式输出与 SQLite 会话持久化。
 
 配置统一由 `pydantic-settings` 管理，所有可变参数均可通过 `.env` 覆盖，代码中不硬编码任何密钥。项目用 `uv` + `pyproject.toml` 统一管理依赖与工具配置。
@@ -14,8 +20,8 @@ cli-chatbot/
 │   ├── pyproject.toml        # 后端依赖与工具配置
 │   ├── uv.lock               # 后端依赖锁文件
 │   └── .env.example          # 后端环境变量示例
-├── frontend/                 # 前端（Vue 3 + Vite，空脚手架）
-│   ├── src/                  # 前端源代码
+├── frontend/                 # 前端（Vue 3 + Vite，第七次作业）
+│   ├── src/App.vue           # 班级作业提交板（全部实现都在这里）
 │   ├── package.json          # 前端依赖
 │   └── vite.config.js        # Vite 配置
 └── README.md                 # 本文件
@@ -61,7 +67,7 @@ npm install                                      # 安装依赖
 npm run dev                                      # 启动开发服务器
 ```
 
-打开 http://localhost:5173 能看到 Vue 欢迎页。**本次前端只是脚手架，尚未接入后端 API。**
+打开 http://localhost:5173 能看到「班级作业提交板」，功能与实现说明见 [`frontend/README.md`](frontend/README.md)。
 
 命令行对话示例：
 
