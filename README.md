@@ -1,6 +1,6 @@
 # 智能式AI对话机器人
 
-用 Python 编写的大模型对话程序：既可以在命令行里聊天，也可以作为 FastAPI 服务提供 HTTP 接口，支持多轮会话、流式输出与 SQLite 会话持久化。
+用 Python 编写的大模型对话程序：既可以在命令行里聊天，也可以作为 FastAPI 服务提供 HTTP 接口，支持多轮会话、流式输出与 SQLite 会话持久化；前端是 Vue 3 单页应用（Vue Router + Pinia），后端还提供可联网搜索的 Agent 循环接口。
 
 配置统一由 `pydantic-settings` 管理，所有可变参数均可通过 `.env` 覆盖，代码中不硬编码任何密钥。项目用 `uv` + `pyproject.toml` 统一管理依赖与工具配置。
 
@@ -8,17 +8,29 @@
 
 ```
 cli-chatbot/
-├── backend/                  # 后端（FastAPI + SQLAlchemy ORM）
-│   ├── src/chatbot/          # 后端源代码
-│   ├── tests/                # 后端测试
-│   ├── pyproject.toml        # 后端依赖与工具配置
-│   ├── uv.lock               # 后端依赖锁文件
-│   └── .env.example          # 后端环境变量示例
-├── frontend/                 # 前端（Vue 3 + Vite，空脚手架）
-│   ├── src/                  # 前端源代码
-│   ├── package.json          # 前端依赖
-│   └── vite.config.js        # Vite 配置
-└── README.md                 # 本文件
+├── backend/                      # 后端（FastAPI + SQLAlchemy ORM）
+│   ├── src/chatbot/
+│   │   ├── api/                  # HTTP 路由与 SPA 托管
+│   │   ├── core/                 # 配置
+│   │   ├── models/               # Pydantic 请求/响应模型
+│   │   ├── repositories/         # SQLAlchemy 会话存储
+│   │   ├── services/             # 模型调用、Agent 循环、搜索工具
+│   │   └── static/               # 旧版单页页面（备用）
+│   ├── tests/                    # 后端离线测试
+│   ├── pyproject.toml            # 后端依赖与工具配置
+│   ├── uv.lock                   # 后端依赖锁文件
+│   └── .env.example              # 后端环境变量示例
+├── frontend/                     # 前端（Vue 3 + Vite + Router + Pinia）
+│   ├── src/
+│   │   ├── api/                  # fetch / 流式读取封装
+│   │   ├── components/           # 会话列表、消息、输入框、Agent 过程
+│   │   ├── router/               # 路由表
+│   │   ├── stores/               # Pinia 状态
+│   │   └── views/                # 聊天页、会话管理页、404
+│   ├── package.json
+│   └── vite.config.js            # 开发代理 /api → 8000
+├── docs/                         # 软件设计说明书
+└── README.md                     # 本文件
 ```
 
 ## 配置说明
@@ -34,6 +46,10 @@ cli-chatbot/
 | `CHATBOT_SYSTEM_PROMPT` | `你是一个乐于助人的中文助手。` | 系统提示词 |
 | `CHATBOT_MAX_HISTORY_MESSAGES` | `20` | 每次请求携带的历史消息条数上限 |
 | `CHATBOT_DB_PATH` | `chat.db` | SQLite 数据库文件路径 |
+| `CHATBOT_SEARCH_API_KEY` | 无（可选） | 联网搜索 Key；不填时 Agent 仍可对话，但搜不到网页 |
+| `CHATBOT_SEARCH_URL` | `https://api.deepseek.com/v1/tools/search` | 搜索接口地址 |
+| `CHATBOT_SEARCH_TIMEOUT` | `20` | 单次搜索超时（秒，最小 1） |
+| `CHATBOT_AGENT_MAX_STEPS` | `5` | Agent 最多工具调用轮数（1~10） |
 
 ```bash
 copy .env.example .env   # Windows PowerShell
@@ -57,11 +73,23 @@ uv run ruff check .                              # 代码检查
 
 ```bash
 cd frontend
-npm install                                      # 安装依赖
-npm run dev                                      # 启动开发服务器
+npm install                                      # 安装依赖（Vue、Vue Router、Pinia）
+npm run dev                                      # 开发服务器 http://localhost:5173
+npm run build                                    # 生产构建，产物在 frontend/dist
 ```
 
-打开 http://localhost:5173 能看到 Vue 欢迎页。**本次前端只是脚手架，尚未接入后端 API。**
+开发态：前端 5173 把 `/api` 代理到 `http://127.0.0.1:8000`，因此需要同时启动后端。
+
+生产态：先 `npm run build`，再启动后端，直接访问 http://127.0.0.1:8000 即可；FastAPI 会托管 `frontend/dist`，刷新 `/chat/u1` 这类前端路由不会 404。
+
+如果后端不在本机 8000 端口，可在 `frontend/.env.local` 里设置 `VITE_API_BASE=http://你的地址:端口`。
+
+#### 前端功能
+
+- `/chat/:sessionId?`：聊天页，会话列表 + 消息区 + 输入框，支持刷新/深链
+- `/sessions`：会话管理页，可打开、新建、删除会话
+- 普通模式走 `/chat/stream` 流式显示；打开「Agent 模式」走 `/agent`，展示搜索步骤与来源链接
+- 状态集中在 Pinia（`src/stores/chat.js`），组件只负责展示与触发事件
 
 命令行对话示例：
 
@@ -81,7 +109,7 @@ $ uv run chatbot
 uv run uvicorn chatbot.api.app:app --host 127.0.0.1 --port 8000
 ```
 
-- http://127.0.0.1:8000 → 网页版聊天界面（水墨风）
+- http://127.0.0.1:8000 → Vue 前端（已构建时；未构建则回退旧版页面）
 - http://127.0.0.1:8000/docs → 自动生成的 Swagger 接口文档
 
 前端只负责展示和收集输入，对话、历史、流式全部走下面同一套 HTTP 接口。
@@ -111,6 +139,32 @@ curl -N -X POST http://127.0.0.1:8000/chat/stream ^
 ```
 
 流式输出结束后，完整的用户消息与助手回复会在同一会话里留存。
+
+### Agent 对话 `POST /agent`
+
+模型可以自主调用 `search_web` 工具联网搜索，最多循环 `CHATBOT_AGENT_MAX_STEPS`（默认 5）轮，然后基于搜索结果给出最终回答。接口一次性返回回复、搜索步骤和去重后的来源。
+
+```bash
+curl -X POST http://127.0.0.1:8000/agent ^
+  -H "Content-Type: application/json" ^
+  -d "{\"session_id\":\"u1\",\"message\":\"最近 DeepSeek 有什么新模型？\"}"
+```
+
+```json
+{
+  "session_id": "u1",
+  "reply": "根据搜索结果，……",
+  "steps": [{ "type": "search", "query": "DeepSeek 新模型", "count": 3 }],
+  "sources": [{ "title": "……", "url": "https://……" }]
+}
+```
+
+设计要点：
+
+- 工具失败（搜索异常、未配置 Key、无结果）不会返回 500，会把错误信息作为工具结果交回模型，由模型决定是否直接回答；
+- 达到最大轮数后追加一条「请基于已有搜索结果直接回答」的提示，并做最后一次不带工具的请求，保证一定收口；
+- `steps` 只记录真正执行过的 `search_web` 调用，`sources` 按 URL 去重，摘要截断到 500 字；
+- 只有整轮成功才把 user + assistant 写入历史，模型或搜索失败不会留下半轮记录。
 
 ### 会话管理
 
@@ -183,3 +237,5 @@ uv run ruff check .
 | `tests/integration/test_api_chat.py` | 同会话连续对话、不同会话历史隔离、单词讲解、空消息 400 |
 | `tests/integration/test_api_sessions.py` | 会话列表、消息记录、删除、不存在返回 404 |
 | `tests/integration/test_api_stream.py` | 模型收到 `stream=True`、流式逐块返回、完整回复落库 |
+| `tests/unit/test_agent.py` | tool_calls → 最终回答、搜索异常降级、最大轮数收口、未知工具、空回复 |
+| `tests/integration/test_api_agent.py` | `/agent` 返回步骤/来源并落库、搜索失败降级、模型失败 502 且不留半轮历史、空消息 400 |

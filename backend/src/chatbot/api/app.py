@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from openai import OpenAI, OpenAIError
@@ -27,17 +27,33 @@ from chatbot.services.llm import chat_reply, create_client, stream_reply, word_e
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
+# Vue 构建产物目录：backend/src/chatbot/api -> 仓库根 -> frontend/dist
+DIST_DIR = Path(__file__).resolve().parents[4] / "frontend" / "dist"
+DIST_INDEX = DIST_DIR / "index.html"
 
 app = FastAPI(title="智能式AI对话机器人", version="0.4.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+# dist 可能尚未构建（例如刚克隆仓库），存在时才挂载静态资源，避免启动报错
+if (DIST_DIR / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=DIST_DIR / "assets"), name="assets")
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
+def _spa_index() -> Path:
+    """优先使用 Vue 构建产物，未构建时回退到旧版静态首页。"""
+    return DIST_INDEX if DIST_INDEX.is_file() else STATIC_DIR / "index.html"
+
+
+def _wants_html(request: Request) -> bool:
+    """浏览器直接访问时 Accept 带 text/html；前端 fetch 默认只接受 JSON。"""
+    return "text/html" in request.headers.get("accept", "")
+
+
 @app.get("/", include_in_schema=False)
 def index() -> FileResponse:
-    """网页版聊天界面，前端调用与命令行相同的 /chat/stream 接口。"""
-    return FileResponse(STATIC_DIR / "index.html")
+    """网页版聊天界面：生产态由这里托管 Vue 构建产物。"""
+    return FileResponse(_spa_index())
 
 
 @lru_cache(maxsize=4)
@@ -214,8 +230,14 @@ def study_word(
 
 
 @app.get("/sessions", response_model=SessionList)
-def list_sessions(store: StoreDep) -> SessionList:
-    """查看数据库中已有的会话 ID 列表。"""
+def list_sessions(request: Request, store: StoreDep) -> SessionList | FileResponse:
+    """会话 ID 列表。
+
+    浏览器地址栏直接访问 /sessions 时返回 Vue 页面（刷新不 404），
+    前端 fetch 调用时返回 JSON，两种用途共用同一个路径。
+    """
+    if _wants_html(request):
+        return FileResponse(_spa_index())
     return SessionList(sessions=store.list_session_ids())
 
 
@@ -232,3 +254,16 @@ def delete_session(session_id: str, store: StoreDep) -> None:
     """清空指定会话；会话不存在时返回 404。"""
     if not store.clear(session_id):
         raise HTTPException(status_code=404, detail="会话不存在")
+
+
+# 兜底路由必须放在所有 API 路由之后：/chat/u1 这类前端路由刷新时返回 index.html，
+# 由 Vue Router 接管，而不是 404。
+@app.get("/{full_path:path}", include_in_schema=False)
+def spa_fallback(full_path: str) -> FileResponse:
+    if not DIST_INDEX.is_file():
+        raise HTTPException(status_code=404, detail="页面不存在")
+    if full_path:
+        target = (DIST_DIR / full_path).resolve()
+        if target.is_file() and DIST_DIR.resolve() in target.parents:
+            return FileResponse(target)
+    return FileResponse(DIST_INDEX)
