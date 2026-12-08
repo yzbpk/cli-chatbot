@@ -32,6 +32,25 @@ class Settings(BaseSettings):
         default="chat.db",
         description="SQLite 数据库文件路径；测试可传 ':memory:' 或临时目录下的文件",
     )
+    search_api_key: SecretStr | None = Field(
+        default=None,
+        description="联网搜索 API Key；未配置时 Agent 降级为直接回答",
+    )
+    search_url: str = Field(
+        default="https://api.deepseek.com/v1/tools/search",
+        description="搜索接口地址，响应格式需与 DeepSeek /v1/tools/search 一致",
+    )
+    search_timeout: float = Field(
+        default=20.0,
+        ge=1.0,
+        description="单次搜索请求的超时秒数",
+    )
+    agent_max_steps: int = Field(
+        default=5,
+        ge=1,
+        le=10,
+        description="Agent 工具循环的最大轮数，超过后强制模型直接回答",
+    )
 
 
 @lru_cache(maxsize=1)
