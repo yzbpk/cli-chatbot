@@ -6,6 +6,7 @@ import MessageItem from './MessageItem.vue'
 const props = defineProps({
   messages: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
+  pendingText: { type: String, default: '正在输入…' },
 })
 
 const box = ref(null)
@@ -26,6 +27,11 @@ watch(
       输入一个问题开始对话；开启「Agent 模式」后模型可以联网搜索。
     </p>
 
-    <MessageItem v-for="(item, index) in messages" :key="index" :message="item" />
+    <MessageItem
+      v-for="(item, index) in messages"
+      :key="index"
+      :message="item"
+      :typing="pendingText"
+    />
   </div>
 </template>

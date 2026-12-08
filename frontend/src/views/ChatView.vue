@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AgentSteps from '@/components/AgentSteps.vue'
@@ -12,6 +12,12 @@ const route = useRoute()
 const router = useRouter()
 const chat = useChatStore()
 const ready = ref(false)
+
+// Agent 模式要等完整循环结束才返回，明确告知用户模型正在思考/搜索
+const pendingText = computed(() => {
+  if (!chat.sending) return '正在输入…'
+  return chat.agentMode ? '正在思考 / 正在搜索…' : '正在生成回复…'
+})
 
 async function ensureRoute() {
   const id = route.params.sessionId
@@ -93,7 +99,11 @@ async function onSend(text) {
         </span>
       </header>
 
-      <MessageList :messages="chat.messages" :loading="chat.loading" />
+      <MessageList
+        :messages="chat.messages"
+        :loading="chat.loading"
+        :pending-text="pendingText"
+      />
 
       <p v-if="chat.error" class="alert">{{ chat.error }}</p>
 
