@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from chatbot.core.config import Settings, get_settings
 from chatbot.models.schemas import (
+    AgentResponse,
     ChatRequest,
     ChatResponse,
     SessionList,
@@ -21,6 +22,7 @@ from chatbot.models.schemas import (
     StudyWordResponse,
 )
 from chatbot.repositories.session_store import SessionStore
+from chatbot.services.agent import AgentError, run_agent
 from chatbot.services.llm import chat_reply, create_client, stream_reply, word_explain_messages
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -154,6 +156,42 @@ def chat_stream(
         store.trim(payload.session_id, settings.max_history_messages)
 
     return StreamingResponse(generate(), media_type="text/plain; charset=utf-8")
+
+
+@app.post("/agent", response_model=AgentResponse)
+def agent(
+    payload: ChatRequest,
+    settings: SettingsDep,
+    client: ClientDep,
+    store: StoreDep,
+) -> AgentResponse:
+    """Agent 对话：模型可自主调用搜索工具，返回回复、步骤与来源。
+
+    与 /chat 共用会话历史；只有整轮成功后才把问答写入数据库，
+    避免模型或搜索失败时留下半轮记录。
+    """
+    text = payload.message.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="message 不能为空")
+
+    history = store.get_messages(payload.session_id)
+    messages = build_messages(settings, history, text)
+    try:
+        result = run_agent(client, messages, settings)
+    except OpenAIError as exc:
+        raise HTTPException(status_code=502, detail=f"模型调用失败：{exc}") from exc
+    except AgentError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    store.append(payload.session_id, "user", text)
+    store.append(payload.session_id, "assistant", result.reply)
+    store.trim(payload.session_id, settings.max_history_messages)
+    return AgentResponse(
+        session_id=payload.session_id,
+        reply=result.reply,
+        steps=result.steps,
+        sources=result.sources,
+    )
 
 
 @app.post("/study/word", response_model=StudyWordResponse)

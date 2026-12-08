@@ -54,3 +54,27 @@ class StudyWordResponse(BaseModel):
 
     word: str
     explanation: str
+
+
+class AgentStep(BaseModel):
+    """Agent 执行过程中的一步，目前只有联网搜索。"""
+
+    type: str = Field(default="search", description="步骤类型，目前固定为 search")
+    query: str = Field(default="", description="本次工具调用的搜索关键词")
+    count: int = Field(default=0, ge=0, description="本次搜索得到的有效结果条数")
+
+
+class AgentSource(BaseModel):
+    """Agent 引用的一条来源，前端渲染成可点击的链接。"""
+
+    title: str = Field(default="", description="来源标题，可能为空")
+    url: str = Field(description="来源地址，已按 URL 去重")
+
+
+class AgentResponse(BaseModel):
+    """Agent 对话响应：除回复外还返回工具调用步骤与来源。"""
+
+    session_id: str
+    reply: str
+    steps: list[AgentStep] = Field(default_factory=list, description="工具调用过程")
+    sources: list[AgentSource] = Field(default_factory=list, description="去重后的来源列表")
