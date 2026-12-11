@@ -1,7 +1,7 @@
 """对话接口测试：多轮上下文、会话隔离、学习功能与空消息校验。"""
 
 
-def test_same_session_continues_history(api, fake_client):
+def test_same_session_continues_history(api, fake_client, store):
     api.post("/chat", json={"session_id": "u1", "message": "你好"})
     fake_client.reply = "第二轮回复"
     api.post("/chat", json={"session_id": "u1", "message": "刚才我说了什么"})
@@ -18,6 +18,16 @@ def test_same_session_continues_history(api, fake_client):
         "刚才我说了什么",
         "第二轮回复",
     ]
+
+    # 历史很长时只带最近的消息，且 system 与本轮问题也计入上限
+    for index in range(30):
+        store.append("limit", "user" if index % 2 == 0 else "assistant", f"历史{index}")
+    api.post("/chat", json={"session_id": "limit", "message": "最后的问题"})
+
+    limited = fake_client.calls[-1]["messages"]
+    assert len(limited) == 20
+    assert limited[0]["role"] == "system"
+    assert limited[-1] == {"role": "user", "content": "最后的问题"}
 
 
 def test_different_sessions_do_not_mix(api, fake_client):

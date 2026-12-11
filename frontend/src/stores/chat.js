@@ -33,6 +33,7 @@ export const useChatStore = defineStore('chat', () => {
   const loading = ref(false)
   const sending = ref(false)
   const error = ref('')
+  const notice = ref('')
   const steps = ref([])
   const sources = ref([])
   const agentMode = ref(false)
@@ -75,6 +76,7 @@ export const useChatStore = defineStore('chat', () => {
     activeId.value = id
     loading.value = true
     error.value = ''
+    notice.value = ''
     clearAgentTrace()
     try {
       const data = await api.listMessages(id)
@@ -97,6 +99,7 @@ export const useChatStore = defineStore('chat', () => {
     activeId.value = id
     messages.value = []
     error.value = ''
+    notice.value = ''
     clearAgentTrace()
     return id
   }
@@ -114,6 +117,7 @@ export const useChatStore = defineStore('chat', () => {
     if (activeId.value === id) {
       activeId.value = sessions.value[0]?.id || ''
       messages.value = []
+      notice.value = ''
       clearAgentTrace()
     }
   }
@@ -134,6 +138,7 @@ export const useChatStore = defineStore('chat', () => {
 
     rememberTitle(id, content)
     error.value = ''
+    notice.value = ''
     clearAgentTrace()
     messages.value.push({ role: 'user', content })
     messages.value.push({ role: 'assistant', content: '' })
@@ -166,8 +171,10 @@ export const useChatStore = defineStore('chat', () => {
     } catch (e) {
       if (e.name === 'AbortError') {
         if (!messages.value[assistantIndex]?.content) messages.value.splice(assistantIndex, 1)
+        notice.value = '已停止生成'
       } else {
         if (!messages.value[assistantIndex]?.content) messages.value.splice(assistantIndex, 1)
+        notice.value = ''
         error.value = e.message
       }
     } finally {
@@ -183,6 +190,7 @@ export const useChatStore = defineStore('chat', () => {
     loading,
     sending,
     error,
+    notice,
     steps,
     sources,
     agentMode,

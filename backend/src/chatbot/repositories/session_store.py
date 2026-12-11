@@ -146,9 +146,15 @@ class SessionStore:
             return True
 
     def list_session_ids(self) -> list[str]:
-        """按创建顺序返回全部会话 ID（rowid 保证插入顺序稳定）。"""
+        """按最近活跃时间倒序返回会话 ID，最新有消息的会话排在前面。"""
         with self._lock, self._session() as sess:
-            rows = sess.execute(select(Session.id).order_by(Session.id)).scalars().all()
+            rows = (
+                sess.execute(
+                    select(Session.id).order_by(Session.updated_at.desc(), Session.id)
+                )
+                .scalars()
+                .all()
+            )
         return list(rows)
 
     # ---- 消息 ----

@@ -96,8 +96,13 @@ StoreDep = Annotated[SessionStore, Depends(get_store)]
 def build_messages(
     settings: Settings, history: list[dict[str, str]], user_text: str
 ) -> list[dict[str, str]]:
-    """拼装本轮请求：system 提示词 + 截断后的历史 + 当前用户消息。"""
-    recent = history[-(settings.max_history_messages - 1) :]
+    """拼装本轮请求：system 提示词 + 截断后的历史 + 当前用户消息。
+
+    ``max_history_messages`` 把 system 与本轮用户消息也算在内，因此历史最多
+    取 N-2 条，保证最终列表不超过配置上限。
+    """
+    keep = max(0, settings.max_history_messages - 2)
+    recent = history[-keep:] if keep else []
     return [
         {"role": "system", "content": settings.system_prompt},
         *recent,

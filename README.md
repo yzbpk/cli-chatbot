@@ -89,6 +89,7 @@ npm run build                                    # 生产构建，产物在 fron
 - `/chat/:sessionId?`：聊天页，会话列表 + 消息区 + 输入框，支持刷新/深链
 - `/sessions`：会话管理页，可打开、新建、删除会话
 - 普通模式走 `/chat/stream` 流式显示；打开「Agent 模式」走 `/agent`，展示搜索步骤与来源链接
+- 助手回复按 Markdown 渲染（标题、列表、代码块），并提供一键复制；停止生成时给出中性提示
 - 状态集中在 Pinia（`src/stores/chat.js`），组件只负责展示与触发事件
 
 命令行对话示例：
