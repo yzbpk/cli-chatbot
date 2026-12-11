@@ -105,6 +105,7 @@ async function onSend(text) {
         :pending-text="pendingText"
       />
 
+      <p v-if="chat.notice" class="notice">{{ chat.notice }}</p>
       <p v-if="chat.error" class="alert">{{ chat.error }}</p>
 
       <AgentSteps :steps="chat.steps" :sources="chat.sources" />
