@@ -32,7 +32,7 @@ cli-chatbot/
 │   │   └── views/                # 聊天页、会话管理页、404
 │   ├── package.json
 │   └── vite.config.js            # 开发代理 /api → 8000
-├── docs/                         # 软件设计说明书与答辩讲稿
+├── docs/                         # 软件设计说明书、答辩讲稿与项目文档
 ├── .github/workflows/ci.yml      # CI：ruff + pytest + 前端构建
 ├── Dockerfile                    # 多阶段构建（前端编译 + 后端运行时）
 └── README.md                     # 本文件
