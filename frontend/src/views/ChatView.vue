@@ -16,7 +16,7 @@ const ready = ref(false)
 // Agent 模式要等完整循环结束才返回，明确告知用户模型正在思考/搜索
 const pendingText = computed(() => {
   if (!chat.sending) return '正在输入…'
-  return chat.agentMode ? '正在思考 / 正在搜索…' : '正在生成回复…'
+  return chat.agentMode ? '正在思考 / 调用工具…' : '正在生成回复…'
 })
 
 async function ensureRoute() {
@@ -108,7 +108,12 @@ async function onSend(text) {
       <p v-if="chat.notice" class="notice">{{ chat.notice }}</p>
       <p v-if="chat.error" class="alert">{{ chat.error }}</p>
 
-      <AgentSteps :steps="chat.steps" :sources="chat.sources" />
+      <AgentSteps
+        :steps="chat.steps"
+        :sources="chat.sources"
+        :trace-id="chat.traceId"
+        :duration-ms="chat.traceDuration"
+      />
 
       <MessageInput
         :disabled="chat.sending"

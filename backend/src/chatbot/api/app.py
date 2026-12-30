@@ -1,11 +1,12 @@
 """FastAPI 服务入口：普通对话、流式对话、会话管理与学习功能。"""
 
+import json
 from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from openai import OpenAI, OpenAIError
@@ -22,7 +23,7 @@ from chatbot.models.schemas import (
     StudyWordResponse,
 )
 from chatbot.repositories.session_store import SessionStore
-from chatbot.services.agent import AgentError, run_agent
+from chatbot.services.agent import AgentError, iter_agent, run_agent
 from chatbot.services.llm import chat_reply, create_client, stream_reply, word_explain_messages
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -212,6 +213,45 @@ def agent(
         reply=result.reply,
         steps=result.steps,
         sources=result.sources,
+        trace_id=result.trace_id,
+        duration_ms=result.duration_ms,
+    )
+
+
+@app.post("/agent/stream")
+def agent_stream(
+    payload: ChatRequest,
+    settings: SettingsDep,
+    client: ClientDep,
+    store: StoreDep,
+) -> StreamingResponse:
+    """Agent 流式轨迹：用 SSE 推送步骤开始、步骤结束与最终回答。
+
+    只有收到 done 事件后才写入历史；客户端中途断开时不会留下半轮记录。
+    """
+    text = payload.message.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="message 不能为空")
+
+    history = store.get_messages(payload.session_id)
+    messages = build_messages(settings, history, text)
+
+    def generate() -> Iterator[str]:
+        try:
+            for event in iter_agent(client, messages, settings):
+                if event.get("event") == "done":
+                    store.append(payload.session_id, "user", text)
+                    store.append(payload.session_id, "assistant", event["reply"])
+                    store.trim(payload.session_id, settings.max_history_messages)
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        except (OpenAIError, AgentError) as exc:
+            error_event = {"event": "error", "detail": str(exc)}
+            yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
@@ -247,11 +287,19 @@ def list_sessions(request: Request, store: StoreDep) -> SessionList | FileRespon
 
 
 @app.get("/sessions/{session_id}/messages", response_model=SessionMessages)
-def get_session_messages(session_id: str, store: StoreDep) -> SessionMessages:
-    """按对话顺序返回指定会话的消息记录。"""
+def get_session_messages(
+    session_id: str,
+    store: StoreDep,
+    keyword: str = Query(default="", max_length=100),
+) -> SessionMessages:
+    """按对话顺序返回指定会话的消息记录；keyword 只过滤包含该词的消息。"""
     if not store.exists(session_id):
         raise HTTPException(status_code=404, detail="会话不存在")
-    return SessionMessages(session_id=session_id, messages=store.get_messages(session_id))
+    key = keyword.strip()
+    return SessionMessages(
+        session_id=session_id,
+        messages=store.get_messages(session_id, keyword=key or None),
+    )
 
 
 @app.delete("/sessions/{session_id}", status_code=204)

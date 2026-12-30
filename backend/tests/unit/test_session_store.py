@@ -65,3 +65,25 @@ def test_limit_returns_recent_messages(tmp_path):
         store.append("s1", "user", f"m{index}")
 
     assert [m["content"] for m in store.get_messages("s1", limit=2)] == ["m2", "m3"]
+
+
+def test_keyword_filters_messages_and_keeps_order(tmp_path):
+    store = make_store(tmp_path)
+    store.append("s1", "user", "Vue 路由怎么用")
+    store.append("s1", "assistant", "Pinia 管理状态")
+    store.append("s1", "user", "Pinia 和路由怎么配合")
+
+    messages = store.get_messages("s1", keyword="Pinia")
+
+    assert [m["content"] for m in messages] == [
+        "Pinia 管理状态",
+        "Pinia 和路由怎么配合",
+    ]
+
+
+def test_keyword_treats_wildcards_as_literal(tmp_path):
+    store = make_store(tmp_path)
+    store.append("s1", "user", "进度 100% 完成")
+    store.append("s1", "assistant", "收到")
+
+    assert [m["content"] for m in store.get_messages("s1", keyword="%")] == ["进度 100% 完成"]

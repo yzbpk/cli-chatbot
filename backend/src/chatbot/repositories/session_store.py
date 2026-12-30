@@ -173,12 +173,20 @@ class SessionStore:
             )
             sess.commit()
 
-    def get_messages(self, session_id: str, limit: int | None = None) -> list[Message]:
-        """按时间顺序返回消息；传 limit 时只取最近 limit 条。"""
+    def get_messages(
+        self,
+        session_id: str,
+        limit: int | None = None,
+        keyword: str | None = None,
+    ) -> list[dict[str, str]]:
+        """按时间顺序返回消息；limit 取最近 N 条，keyword 只返回包含该词的消息。"""
         with self._lock, self._session() as sess:
             stmt = select(Message.role, Message.content).where(
                 Message.session_id == session_id
             )
+            if keyword:
+                # autoescape 把 % 和 _ 当作普通字符，避免用户输入被当成通配符
+                stmt = stmt.where(Message.content.contains(keyword, autoescape=True))
             if limit is not None:
                 # 先倒序取最近 N 条，再翻转成对话顺序
                 rows = sess.execute(

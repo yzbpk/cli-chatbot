@@ -1,6 +1,8 @@
 # 智能式AI对话机器人
 
-用 Python 编写的大模型对话程序：既可以在命令行里聊天，也可以作为 FastAPI 服务提供 HTTP 接口，支持多轮会话、流式输出与 SQLite 会话持久化；前端是 Vue 3 单页应用（Vue Router + Pinia），后端还提供可联网搜索的 Agent 循环接口。
+用 Python 编写的大模型对话程序：既可以在命令行里聊天，也可以作为 FastAPI 服务提供 HTTP 接口，支持多轮会话、流式输出与 SQLite 会话持久化；前端是 Vue 3 单页应用（Vue Router + Pinia），后端还提供可调用多工具的 Agent 循环与实时轨迹接口。
+
+Agent 模式支持三种工具：联网搜索、安全计算器、项目知识库（轻量 RAG）。`/agent/stream` 用 SSE 实时推送每一步的工具、耗时和状态，回答附带去重来源与轨迹 ID，前端可以像看调试器一样看到 Agent 的执行过程。
 
 配置统一由 `pydantic-settings` 管理，所有可变参数均可通过 `.env` 覆盖，代码中不硬编码任何密钥。项目用 `uv` + `pyproject.toml` 统一管理依赖与工具配置。
 
@@ -14,8 +16,9 @@ cli-chatbot/
 │   │   ├── core/                 # 配置
 │   │   ├── models/               # Pydantic 请求/响应模型
 │   │   ├── repositories/         # SQLAlchemy 会话存储
-│   │   ├── services/             # 模型调用、Agent 循环、搜索工具
+│   │   ├── services/             # 模型调用、Agent 循环、搜索、计算器、知识库
 │   │   └── static/               # 旧版单页页面（备用）
+│   ├── knowledge/                # 项目知识库（Markdown，供 search_notes 检索）
 │   ├── tests/                    # 后端离线测试
 │   ├── pyproject.toml            # 后端依赖与工具配置
 │   ├── uv.lock                   # 后端依赖锁文件
@@ -88,8 +91,9 @@ npm run build                                    # 生产构建，产物在 fron
 
 - `/chat/:sessionId?`：聊天页，会话列表 + 消息区 + 输入框，支持刷新/深链
 - `/sessions`：会话管理页，可打开、新建、删除会话
-- 普通模式走 `/chat/stream` 流式显示；打开「Agent 模式」走 `/agent`，展示搜索步骤与来源链接
+- 普通模式走 `/chat/stream` 流式显示；打开「Agent 模式」走 `/agent/stream`，实时展示搜索 / 计算 / 知识库步骤、每步耗时、来源与 trace_id
 - 助手回复按 Markdown 渲染（标题、列表、代码块），并提供一键复制；停止生成时给出中性提示
+- Agent 轨迹支持一键复制为 JSON，方便调试与答辩演示
 - 状态集中在 Pinia（`src/stores/chat.js`），组件只负责展示与触发事件
 
 命令行对话示例：
@@ -143,36 +147,72 @@ curl -N -X POST http://127.0.0.1:8000/chat/stream ^
 
 ### Agent 对话 `POST /agent`
 
-模型可以自主调用 `search_web` 工具联网搜索，最多循环 `CHATBOT_AGENT_MAX_STEPS`（默认 5）轮，然后基于搜索结果给出最终回答。接口一次性返回回复、搜索步骤和去重后的来源。
+模型可以自主调用三种工具，最多循环 `CHATBOT_AGENT_MAX_STEPS`（默认 5）轮，然后给出最终回答：
+
+| 工具 | 作用 | 说明 |
+| --- | --- | --- |
+| `search_web` | 联网搜索 | 需要最新信息时使用；无 Key 时返回错误结果，不中断接口 |
+| `calculate` | 安全计算器 | 只解析数字与 `+ - * / // % **`，不执行任意代码 |
+| `search_notes` | 项目知识库 | 检索 `backend/knowledge/*.md`，返回段落与 `notes://` 引用 |
 
 ```bash
 curl -X POST http://127.0.0.1:8000/agent ^
   -H "Content-Type: application/json" ^
-  -d "{\"session_id\":\"u1\",\"message\":\"最近 DeepSeek 有什么新模型？\"}"
+  -d "{\"session_id\":\"u1\",\"message\":\"帮我算一下 (12+8)*3\"}"
 ```
 
 ```json
 {
   "session_id": "u1",
-  "reply": "根据搜索结果，……",
-  "steps": [{ "type": "search", "query": "DeepSeek 新模型", "count": 3 }],
-  "sources": [{ "title": "……", "url": "https://……" }]
+  "reply": "60",
+  "steps": [
+    {
+      "type": "calculator",
+      "tool": "calculate",
+      "query": "(12+8)*3",
+      "count": 1,
+      "status": "ok",
+      "detail": "(12+8)*3 = 60",
+      "duration_ms": 0
+    }
+  ],
+  "sources": [],
+  "trace_id": "8b340f3cb48a",
+  "duration_ms": 1960
 }
+```
+
+### Agent 实时轨迹 `POST /agent/stream`
+
+请求体与 `/agent` 相同，响应为 SSE。每执行一个工具会依次推送 `step_start` 与 `step_end`，最后推送 `done`（或 `error`）：
+
+```bash
+curl -N -X POST http://127.0.0.1:8000/agent/stream ^
+  -H "Content-Type: application/json" ^
+  -d "{\"session_id\":\"u1\",\"message\":\"这个项目 Agent 最多几轮？\"}"
+```
+
+```text
+data: {"event":"step_start","trace_id":"bdf3074b6e1a","step":{"type":"notes","tool":"search_notes","query":"Agent 最多几轮","status":"running"}}
+
+data: {"event":"step_end","trace_id":"bdf3074b6e1a","step":{"type":"notes","tool":"search_notes","query":"Agent 最多几轮","count":3,"status":"ok","detail":"3 段命中","duration_ms":9}}
+
+data: {"event":"done","trace_id":"bdf3074b6e1a","reply":"最多 5 轮……","steps":[...],"sources":[{"title":"项目知识库 · Agent 设计","url":"notes://02_agent.md"}],"duration_ms":3853}
 ```
 
 设计要点：
 
-- 工具失败（搜索异常、未配置 Key、无结果）不会返回 500，会把错误信息作为工具结果交回模型，由模型决定是否直接回答；
-- 达到最大轮数后追加一条「请基于已有搜索结果直接回答」的提示，并做最后一次不带工具的请求，保证一定收口；
-- `steps` 只记录真正执行过的 `search_web` 调用，`sources` 按 URL 去重，摘要截断到 500 字；
-- 只有整轮成功才把 user + assistant 写入历史，模型或搜索失败不会留下半轮记录。
+- 工具失败（搜索异常、未配置 Key、无结果、非法表达式）不会返回 500，而是把错误信息作为工具结果交回模型，由模型决定如何回答；
+- 达到最大轮数后追加一条「请基于已有结果直接回答」的提示，并做最后一次不带工具的请求，保证一定收口；
+- `steps` 记录工具名、查询、状态、结果数量与耗时；`sources` 按 URL 去重，摘要截断到 500 字；
+- 只有收到 `done` 后才把 user + assistant 写入历史，模型失败或客户端中途停止不会留下半轮记录。
 
 ### 会话管理
 
 | 接口 | 作用 |
 | --- | --- |
 | `GET /sessions` | 返回全部会话 ID 列表 `{"sessions":["u1","u2"]}` |
-| `GET /sessions/{session_id}/messages` | 按时间顺序返回消息记录 |
+| `GET /sessions/{session_id}/messages` | 按时间顺序返回消息记录；`?keyword=Pinia` 只返回包含关键词的消息 |
 | `DELETE /sessions/{session_id}` | 删除会话及其全部消息（数据库级联） |
 
 ### 单词讲解 `POST /study/word`
@@ -238,5 +278,6 @@ uv run ruff check .
 | `tests/integration/test_api_chat.py` | 同会话连续对话、不同会话历史隔离、单词讲解、空消息 400 |
 | `tests/integration/test_api_sessions.py` | 会话列表、消息记录、删除、不存在返回 404 |
 | `tests/integration/test_api_stream.py` | 模型收到 `stream=True`、流式逐块返回、完整回复落库 |
-| `tests/unit/test_agent.py` | tool_calls → 最终回答、搜索异常降级、最大轮数收口、未知工具、空回复 |
-| `tests/integration/test_api_agent.py` | `/agent` 返回步骤/来源并落库、搜索失败降级、模型失败 502 且不留半轮历史、空消息 400 |
+| `tests/unit/test_agent.py` | 三种工具调用、搜索异常降级、最大轮数收口、未知工具、空回复、SSE 事件 |
+| `tests/integration/test_api_agent.py` | `/agent` 步骤/来源/轨迹落库、搜索失败降级、模型失败 502 且不留半轮历史、`/agent/stream` 事件流与错误事件 |
+| `tests/unit/test_session_store.py` | 关键词过滤、通配符按字面处理、顺序与隔离 |

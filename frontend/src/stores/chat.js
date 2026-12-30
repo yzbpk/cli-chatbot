@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { api } from '@/api/client'
-import { streamChat } from '@/api/stream'
+import { streamAgent, streamChat } from '@/api/stream'
 
 const TITLES_KEY = 'chatbot.session-titles'
 
@@ -36,6 +36,8 @@ export const useChatStore = defineStore('chat', () => {
   const notice = ref('')
   const steps = ref([])
   const sources = ref([])
+  const traceId = ref('')
+  const traceDuration = ref(0)
   const agentMode = ref(false)
 
   let controller = null
@@ -61,6 +63,8 @@ export const useChatStore = defineStore('chat', () => {
   function clearAgentTrace() {
     steps.value = []
     sources.value = []
+    traceId.value = ''
+    traceDuration.value = 0
   }
 
   async function loadSessions() {
@@ -149,10 +153,37 @@ export const useChatStore = defineStore('chat', () => {
 
     try {
       if (agentMode.value) {
-        const data = await api.agent(id, content)
-        messages.value[assistantIndex].content = data.reply || ''
-        steps.value = data.steps || []
-        sources.value = data.sources || []
+        let streamError = ''
+        await streamAgent({
+          sessionId: id,
+          message: content,
+          signal: controller.signal,
+          onEvent: (event) => {
+            if (event.event === 'step_start') {
+              steps.value.push({ ...event.step, status: 'running', duration_ms: 0 })
+            } else if (event.event === 'step_end') {
+              const index = steps.value.findIndex(
+                (item) => item.status === 'running' && item.tool === event.step.tool,
+              )
+              if (index >= 0) steps.value.splice(index, 1, event.step)
+              else steps.value.push(event.step)
+            } else if (event.event === 'done') {
+              messages.value[assistantIndex].content = (event.reply || '').trim()
+              steps.value = event.steps || []
+              sources.value = event.sources || []
+              traceId.value = event.trace_id || ''
+              traceDuration.value = event.duration_ms || 0
+            } else if (event.event === 'error') {
+              streamError = event.detail || '模型调用失败'
+              const running = steps.value.find((item) => item.status === 'running')
+              if (running) {
+                running.status = 'error'
+                running.detail = streamError
+              }
+            }
+          },
+        })
+        if (streamError) throw new Error(streamError)
       } else {
         await streamChat({
           sessionId: id,
@@ -171,6 +202,12 @@ export const useChatStore = defineStore('chat', () => {
     } catch (e) {
       if (e.name === 'AbortError') {
         if (!messages.value[assistantIndex]?.content) messages.value.splice(assistantIndex, 1)
+        steps.value.forEach((item) => {
+          if (item.status === 'running') {
+            item.status = 'error'
+            item.detail = '已停止'
+          }
+        })
         notice.value = '已停止生成'
       } else {
         if (!messages.value[assistantIndex]?.content) messages.value.splice(assistantIndex, 1)
@@ -193,6 +230,8 @@ export const useChatStore = defineStore('chat', () => {
     notice,
     steps,
     sources,
+    traceId,
+    traceDuration,
     agentMode,
     activeSession,
     loadSessions,
