@@ -53,3 +53,30 @@ jobs:
 
       - name: 生产构建
         run: npm run build
+
+  docker:
+    name: 镜像构建与容器自检
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 构建镜像
+        run: docker build -t cli-chatbot:ci .
+
+      - name: 起容器并验证首页与自检接口
+        # 用假 Key 起服务：只验证静态托管、SPA 兜底与自检接口，不调用真实模型
+        run: |
+          docker run -d --name smoke -p 8000:8000 -e CHATBOT_API_KEY=dummy cli-chatbot:ci
+          code=000
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /tmp/index.html -w "%{http_code}" http://127.0.0.1:8000/ || true)
+            [ "$code" = "200" ] && break
+            sleep 2
+          done
+          echo "首页状态码：$code"
+          test "$code" = "200"
+          grep -q "assets/index-" /tmp/index.html
+          echo "首页返回的是 Vue 构建产物 ✓"
+          curl -sf http://127.0.0.1:8000/agent/health | head -c 300
+          echo
+          docker logs smoke | tail -5
