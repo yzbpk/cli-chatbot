@@ -109,7 +109,7 @@ docker run -p 8000:8000 -e CHATBOT_API_KEY=你的Key -v chatbot-data:/app/data c
 
 镜像用两个阶段：`node:20-alpine` 阶段执行 `npm ci && npm run build` 产出 `dist`，`python:3.12-slim` 阶段只装后端依赖并把 `dist` 拷进 `/app/frontend/dist`。数据库与生成的文档落在 `/app/data`（由 `CHATBOT_DB_PATH`、`CHATBOT_FILES_DIR` 指向），挂载卷即可持久化。
 
-**CI**：`.github/workflows/ci.yml` 在每次 push 与 PR 时跑两个 job——后端 `uv sync --frozen` + `ruff check` + `pytest`，前端 `npm ci` + `npm run build`。测试全部离线（模型客户端被替换为假实现），所以 CI 不需要任何密钥。
+**CI**：`.github/workflows/ci.yml` 在每次 push 与 PR 时跑三个 job——后端 `uv sync --frozen` + `ruff check` + `pytest`，前端 `npm ci` + `npm run build`，再执行 `docker build` 并起容器验证首页与 `/agent/health`。测试全部离线（模型客户端被替换为假实现），所以 CI 不需要任何密钥。
 
 #### 前端功能
 
