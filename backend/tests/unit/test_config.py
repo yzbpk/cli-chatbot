@@ -27,7 +27,9 @@ def test_defaults(monkeypatch):
     assert settings.base_url == "https://api.openai.com/v1"
     assert settings.model == "gpt-4o-mini"
     assert settings.temperature == 0.7
-    assert settings.system_prompt == "你是一个乐于助人的中文助手。"
+    # 默认提示词带项目背景与工具使用规则，保证普通模式也能准确介绍项目
+    assert settings.system_prompt.startswith("你是「智能式 AI 对话机器人」项目的助手")
+    assert "search_notes" in settings.system_prompt
     assert settings.max_history_messages == 20
 
 

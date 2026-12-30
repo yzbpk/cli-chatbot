@@ -57,11 +57,15 @@ class StudyWordResponse(BaseModel):
 
 
 class AgentStep(BaseModel):
-    """Agent 执行过程中的一步，目前只有联网搜索。"""
+    """Agent 执行过程中的一步：搜索、计算或项目知识库查询。"""
 
-    type: str = Field(default="search", description="步骤类型，目前固定为 search")
-    query: str = Field(default="", description="本次工具调用的搜索关键词")
-    count: int = Field(default=0, ge=0, description="本次搜索得到的有效结果条数")
+    type: str = Field(default="search", description="search / calculator / notes / unknown")
+    query: str = Field(default="", description="工具查询词或计算表达式")
+    count: int = Field(default=0, ge=0, description="本次工具得到的有效结果条数")
+    tool: str = Field(default="", description="工具名称，例如 search_web")
+    status: str = Field(default="ok", description="ok / error / running")
+    detail: str = Field(default="", description="结果摘要或错误说明")
+    duration_ms: int = Field(default=0, ge=0, description="本步耗时（毫秒）")
 
 
 class AgentSource(BaseModel):
@@ -72,9 +76,26 @@ class AgentSource(BaseModel):
 
 
 class AgentResponse(BaseModel):
-    """Agent 对话响应：除回复外还返回工具调用步骤与来源。"""
+    """Agent 对话响应：除回复外还返回工具调用步骤、来源与轨迹信息。"""
 
     session_id: str
     reply: str
     steps: list[AgentStep] = Field(default_factory=list, description="工具调用过程")
     sources: list[AgentSource] = Field(default_factory=list, description="去重后的来源列表")
+    trace_id: str = Field(default="", description="本次 Agent 调用的轨迹 ID")
+    duration_ms: int = Field(default=0, ge=0, description="本次 Agent 总耗时（毫秒）")
+
+
+class AgentHealth(BaseModel):
+    """Agent 自检信息：答辩演示前用它一眼确认模型、密钥与工具状态。"""
+
+    status: str = Field(description="ok 表示服务可用")
+    model: str = Field(description="当前使用的主模型")
+    fallback_model: str = Field(default="", description="备用模型，空表示未配置")
+    api_key_configured: bool = Field(description="是否配置了模型密钥")
+    search_enabled: bool = Field(description="是否启用联网搜索工具")
+    tools: list[str] = Field(default_factory=list, description="当前暴露给模型的工具名")
+    agent_max_steps: int = Field(ge=1, description="Agent 最大工具轮数")
+    llm_timeout: float = Field(gt=0, description="单次模型请求超时秒数")
+    knowledge_docs: int = Field(default=0, ge=0, description="项目知识库文档数量")
+    sessions: int = Field(default=0, ge=0, description="已有会话数量")

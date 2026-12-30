@@ -34,7 +34,12 @@ async function request(path, options = {}) {
 
 export const api = {
   listSessions: () => request('/sessions'),
-  listMessages: (id) => request(`/sessions/${encodeURIComponent(id)}/messages`),
+  listMessages: (id, keyword = '') =>
+    request(
+      `/sessions/${encodeURIComponent(id)}/messages${
+        keyword ? `?keyword=${encodeURIComponent(keyword)}` : ''
+      }`,
+    ),
   deleteSession: (id) => request(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   chat: (sessionId, message) =>
     request('/chat', {
