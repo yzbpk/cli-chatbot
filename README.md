@@ -54,7 +54,7 @@ cli-chatbot/
 | `CHATBOT_BASE_URL` | `https://api.openai.com/v1` | OpenAI 兼容接口地址 |
 | `CHATBOT_MODEL` | `gpt-4o-mini` | 模型名称 |
 | `CHATBOT_TEMPERATURE` | `0.7` | 采样温度，超出 0~2 抛 `ValidationError` |
-| `CHATBOT_SYSTEM_PROMPT` | `你是一个乐于助人的中文助手。` | 系统提示词 |
+| `CHATBOT_SYSTEM_PROMPT` | 内置项目提示词（说明项目背景与四个工具的调用规则） | 系统提示词，可整体覆盖 |
 | `CHATBOT_MAX_HISTORY_MESSAGES` | `20` | 每次请求携带的历史消息条数上限 |
 | `CHATBOT_DB_PATH` | `chat.db` | SQLite 数据库文件路径 |
 | `CHATBOT_SEARCH_API_KEY` | 无（可选） | 联网搜索 Key；默认搜索服务是智谱 Web Search，可直接填与模型相同的 Key；不填时 Agent 不向模型暴露搜索工具 |
@@ -66,10 +66,12 @@ cli-chatbot/
 | `CHATBOT_LLM_MAX_RETRIES` | `1` | 超时 / 限流 / 连接失败时的额外重试次数（0~3） |
 | `CHATBOT_LLM_RETRY_BACKOFF` | `0.6` | 重试前等待秒数，按第几次重试线性递增 |
 | `CHATBOT_FALLBACK_MODEL` | 空 | 备用模型名；主模型重试后仍失败时自动切换，留空表示不降级 |
+| `CHATBOT_FILES_DIR` | `files` | Agent 生成的 Word / PPT 落盘目录，由 `/files` 挂载提供下载 |
+| `CHATBOT_ACCESS_TOKEN` | 空 | 访问口令；填写后需带 `?k=口令` 才能访问，用于临时公网分享 |
 
 ```bash
-copy .env.example .env   # Windows PowerShell
-# 编辑 .env，填入 CHATBOT_API_KEY
+cd backend
+copy .env.example .env   # 复制到 backend/.env，再填入 CHATBOT_API_KEY
 ```
 
 ## 快速开始
