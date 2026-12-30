@@ -1,5 +1,10 @@
 # 智能式AI对话机器人
 
+[![CI](https://github.com/yzbpk/cli-chatbot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yzbpk/cli-chatbot/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-3.12-3776ab)](https://www.python.org/)
+[![Vue](https://img.shields.io/badge/Vue-3.5-42b883)](https://vuejs.org/)
+[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+
 用 Python 编写的大模型对话程序：既可以在命令行里聊天，也可以作为 FastAPI 服务提供 HTTP 接口，支持多轮会话、流式输出与 SQLite 会话持久化；前端是 Vue 3 单页应用（Vue Router + Pinia），后端还提供可调用多工具的 Agent 循环与实时轨迹接口。
 
 Agent 模式支持四种工具：联网搜索、安全计算器、项目知识库（轻量 RAG）、文档与 PPT 生成。`/agent/stream` 用 SSE 实时推送每一步的工具、耗时和状态，回答附带去重来源与轨迹 ID，前端可以像看调试器一样看到 Agent 的执行过程。
@@ -35,6 +40,7 @@ cli-chatbot/
 ├── docs/                         # 软件设计说明书、答辩讲稿与项目文档
 ├── .github/workflows/ci.yml      # CI：ruff + pytest + 前端构建
 ├── Dockerfile                    # 多阶段构建（前端编译 + 后端运行时）
+├── LICENSE                       # MIT
 └── README.md                     # 本文件
 ```
 
