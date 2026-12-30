@@ -43,7 +43,13 @@ def named_tool_call(name: str, arguments: dict):
 
 
 class ScriptedClient:
-    """按脚本依次返回消息，并记录每次请求参数。"""
+    """按脚本依次返回消息，并记录每次请求参数。
+
+    决策轮（stream=False）返回整条消息，最终回答轮（stream=True）把同一条消息的内容
+    切成小块流出，覆盖「非流式决策 + 流式回答」的混合调用。
+    """
+
+    CHUNK_SIZE = 8
 
     def __init__(self, script: list) -> None:
         self.script = list(script)
@@ -53,12 +59,29 @@ class ScriptedClient:
     def _create(self, **kwargs):
         self.calls.append(kwargs)
         message = self.script.pop(0) if len(self.script) > 1 else self.script[0]
+        if kwargs.get("stream"):
+            text = message.content or ""
+            return iter(
+                [
+                    SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(
+                                    content=text[index : index + self.CHUNK_SIZE]
+                                )
+                            )
+                        ]
+                    )
+                    for index in range(0, len(text), self.CHUNK_SIZE)
+                ]
+            )
         return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(api_key="test", agent_max_steps=3)
+    """默认带搜索密钥，便于覆盖搜索工具；专门验证「没配密钥」的用例自行构造。"""
+    return Settings(api_key="test", agent_max_steps=3, search_api_key="sk-search")
 
 
 def test_tool_call_then_final_answer(settings):
@@ -99,6 +122,9 @@ def test_tool_call_then_final_answer(settings):
     # 第二次请求里必须带上 tool 角色结果
     tool_messages = [item for item in client.calls[1]["messages"] if item["role"] == "tool"]
     assert tool_messages and "a.example" in tool_messages[0]["content"]
+    # 用过工具后，最终回答改为流式重生成：最后一轮不带工具且 stream=True
+    assert client.calls[-1]["stream"] is True
+    assert "tools" not in client.calls[-1]
 
 
 def test_search_failure_degrades_to_direct_answer(settings):
@@ -197,8 +223,57 @@ def test_iter_agent_emits_step_events_and_trace(settings):
         )
     )
 
-    assert [event["event"] for event in events] == ["step_start", "step_end", "done"]
+    assert [event["event"] for event in events] == [
+        "step_start",
+        "step_end",
+        "answer_delta",
+        "done",
+    ]
     assert events[0]["step"]["status"] == "running"
     assert events[1]["step"]["status"] == "ok"
-    assert events[2]["trace_id"]
-    assert events[2]["duration_ms"] >= 0
+    assert events[2]["delta"] == "完成"
+    assert events[3]["trace_id"]
+    assert events[3]["duration_ms"] >= 0
+
+
+def test_search_tool_hidden_without_key():
+    """没配搜索密钥时不暴露 search_web，模型硬调用也会被挡回。"""
+    settings = Settings(api_key="test", agent_max_steps=3)
+    client = ScriptedClient([tool_call_message(), answer_message("我直接回答")])
+
+    result = run_agent(client, [{"role": "user", "content": "查一下"}], settings, lambda *_args: [])
+
+    names = [item["function"]["name"] for item in client.calls[0]["tools"]]
+    assert names == ["calculate", "search_notes", "generate_document"]
+    assert result.steps[0]["type"] == "search"
+    assert result.steps[0]["status"] == "error"
+    assert result.steps[0]["detail"] == "工具未启用"
+    assert result.sources == []
+    assert result.reply == "我直接回答"
+
+
+def test_final_answer_streamed_in_pieces(settings):
+    """使用工具后的最终回答逐段下发，拼接结果与 done 的 reply 一致。"""
+    text = "计算结果是 2，这段回答足够长，会被切成多个增量片段"
+    client = ScriptedClient(
+        [named_tool_call("calculate", {"expression": "1+1"}), answer_message(text)]
+    )
+
+    events = list(iter_agent(client, [{"role": "user", "content": "1+1 等于几"}], settings))
+
+    deltas = [event["delta"] for event in events if event["event"] == "answer_delta"]
+    assert len(deltas) > 1
+    assert "".join(deltas) == text
+    assert events[-1]["event"] == "done"
+    assert events[-1]["reply"] == text
+
+
+def test_plain_answer_uses_single_request(settings):
+    """没用任何工具时直接复用首轮回答，不额外多发一次请求。"""
+    client = ScriptedClient([answer_message("你好")])
+
+    events = list(iter_agent(client, [{"role": "user", "content": "你好"}], settings))
+
+    assert len(client.calls) == 1
+    assert [event["event"] for event in events] == ["answer_delta", "done"]
+    assert events[0]["delta"] == "你好"

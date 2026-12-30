@@ -119,7 +119,10 @@ export const useChatStore = defineStore('chat', () => {
     }
     sessions.value = sessions.value.filter((item) => item.id !== id)
     if (activeId.value === id) {
-      activeId.value = sessions.value[0]?.id || ''
+      // 只清掉当前会话状态，让路由跳转到下一个会话时重新拉取消息。
+      // 这里不能直接把 activeId 设成剩下的会话：那样路由 watcher 会认为
+      // 「已经是这个会话了」而跳过加载，页面就会一直空白（消息其实还在库里）。
+      activeId.value = ''
       messages.value = []
       notice.value = ''
       clearAgentTrace()
@@ -167,6 +170,9 @@ export const useChatStore = defineStore('chat', () => {
               )
               if (index >= 0) steps.value.splice(index, 1, event.step)
               else steps.value.push(event.step)
+            } else if (event.event === 'answer_delta') {
+              // 最终回答逐字到达：先追加，done 时再用完整文本校正
+              messages.value[assistantIndex].content += event.delta || ''
             } else if (event.event === 'done') {
               messages.value[assistantIndex].content = (event.reply || '').trim()
               steps.value = event.steps || []

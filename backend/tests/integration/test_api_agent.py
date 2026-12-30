@@ -1,4 +1,4 @@
-"""Agent 接口测试：工具调用、搜索降级、502 错误与历史落库。"""
+"""Agent 接口测试：工具调用、搜索降级、流式回答、502 错误与历史落库。"""
 
 import json
 from types import SimpleNamespace
@@ -7,6 +7,7 @@ import pytest
 from openai import OpenAIError
 
 from chatbot.api.app import app, get_client
+from chatbot.core.config import get_settings
 
 
 def tool_call_message(query: str = "DeepSeek 新模型"):
@@ -25,17 +26,45 @@ def answer_message(text: str):
 
 
 class ScriptedClient:
+    """决策轮返回整条消息，流式轮把内容切成小块，覆盖「决策 + 流式回答」。"""
+
     def __init__(self, script: list) -> None:
         self.script = list(script)
         self.calls: list[dict] = []
+        self.last_text = ""
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
 
     def _create(self, **kwargs):
         self.calls.append(kwargs)
+        if kwargs.get("stream"):
+            text = self.last_text
+            return iter(
+                [
+                    SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(content=text[index : index + 4])
+                            )
+                        ]
+                    )
+                    for index in range(0, len(text), 4)
+                ]
+            )
         if not self.script:
             raise OpenAIError("模型服务不可用")
         message = self.script.pop(0)
+        if message.content:
+            self.last_text = message.content
         return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+
+@pytest.fixture
+def search_key(monkeypatch):
+    """打开搜索工具：没有密钥时 Agent 不会暴露 search_web。"""
+    monkeypatch.setenv("CHATBOT_SEARCH_API_KEY", "sk-search")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -51,7 +80,7 @@ def scripted(api):
     yield install, api
 
 
-def test_agent_returns_steps_sources_and_saves_history(scripted, monkeypatch):
+def test_agent_returns_steps_sources_and_saves_history(scripted, monkeypatch, search_key):
     install, api = scripted
     client = install([tool_call_message(), answer_message("根据搜索结果，……")])
 
@@ -94,7 +123,7 @@ def test_agent_returns_steps_sources_and_saves_history(scripted, monkeypatch):
     ]
 
 
-def test_agent_degrades_when_search_fails(scripted, monkeypatch):
+def test_agent_degrades_when_search_fails(scripted, monkeypatch, search_key):
     install, api = scripted
     install([tool_call_message(), answer_message("搜索暂不可用，我先直接回答")])
 
@@ -128,7 +157,7 @@ def test_agent_empty_message_rejected(api):
     assert api.post("/agent", json={"session_id": "u4", "message": "   "}).status_code == 400
 
 
-def test_agent_stream_emits_events_and_saves_history(scripted, monkeypatch):
+def test_agent_stream_emits_events_and_saves_history(scripted, monkeypatch, search_key):
     install, api = scripted
     install([tool_call_message(), answer_message("流式完成")])
 
@@ -147,8 +176,18 @@ def test_agent_stream_emits_events_and_saves_history(scripted, monkeypatch):
             if line.startswith("data: ")
         ]
 
-    assert [event["event"] for event in events] == ["step_start", "step_end", "done"]
+    assert [event["event"] for event in events] == [
+        "step_start",
+        "step_end",
+        "answer_delta",
+        "done",
+    ]
     assert events[1]["step"]["status"] == "ok"
+    # answer_delta 逐段拼起来必须等于最终回答
+    deltas = "".join(
+        event["delta"] for event in events if event["event"] == "answer_delta"
+    )
+    assert deltas == "流式完成"
     assert events[-1]["reply"] == "流式完成"
     assert events[-1]["trace_id"]
     assert [item["url"] for item in events[-1]["sources"]] == ["https://docs.example"]
@@ -176,3 +215,21 @@ def test_agent_stream_error_event_leaves_no_history(scripted):
     assert events[-1]["event"] == "error"
     assert "模型服务不可用" in events[-1]["detail"]
     assert api.get("/sessions/s2/messages").status_code == 404
+
+
+def test_agent_health_reports_configuration(api, search_key):
+    data = api.get("/agent/health").json()
+
+    assert data["status"] == "ok"
+    assert data["api_key_configured"] is True
+    assert data["search_enabled"] is True
+    assert data["tools"] == ["search_web", "calculate", "search_notes", "generate_document"]
+    assert data["knowledge_docs"] > 0
+    assert data["llm_timeout"] > 0
+
+
+def test_agent_health_hides_search_without_key(api):
+    data = api.get("/agent/health").json()
+
+    assert data["search_enabled"] is False
+    assert data["tools"] == ["calculate", "search_notes", "generate_document"]

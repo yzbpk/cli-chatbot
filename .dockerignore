@@ -1,0 +1,20 @@
+# 构建上下文里不需要的东西：本地虚拟环境、依赖与构建产物、运行数据
+.git
+.github
+.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+node_modules
+frontend/dist
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+files
+docs
+*.pdf
+# 本地密钥绝不进镜像
+.env
+.env.*

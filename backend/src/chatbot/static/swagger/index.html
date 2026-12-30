@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>智能式 AI 对话机器人 · 接口文档</title>
+  <link rel="stylesheet" href="/static/swagger/swagger-ui.css" />
+  <style>
+    body { margin: 0; background: #fafafa; }
+    .docs-head {
+      font-family: "Microsoft YaHei", sans-serif;
+      padding: 14px 24px;
+      background: #1f2937;
+      color: #f9fafb;
+      font-size: 15px;
+    }
+    .docs-head span { color: #9ca3af; font-size: 13px; margin-left: 12px; }
+  </style>
+</head>
+<body>
+  <div class="docs-head">
+    智能式 AI 对话机器人 · 接口文档
+    <span>由 FastAPI 自动生成，可在线调试</span>
+  </div>
+  <div id="swagger-ui"></div>
+  <script src="/static/swagger/swagger-ui-bundle.js"></script>
+  <script>
+    window.ui = SwaggerUIBundle({
+      url: '/openapi.json',
+      dom_id: '#swagger-ui',
+      layout: 'BaseLayout',
+      deepLinking: true,
+      presets: [SwaggerUIBundle.presets.apis],
+    })
+  </script>
+</body>
+</html>

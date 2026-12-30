@@ -9,11 +9,13 @@ const props = defineProps({
 })
 
 const copied = ref(false)
+const failed = ref(false)
 
 const LABELS = {
   search: '联网搜索',
   calculator: '计算器',
   notes: '项目知识库',
+  document: '文档生成',
   unknown: '未知工具',
 }
 
@@ -25,8 +27,32 @@ function isExternal(url) {
   return /^https?:\/\//.test(url || '')
 }
 
+function isFile(url) {
+  return /^\/files\//.test(url || '')
+}
+
 function seconds(value) {
   return `${(value / 1000).toFixed(2)} s`
+}
+
+function fallbackCopy(text) {
+  // 非安全上下文（例如用局域网 IP 打开）拿不到 navigator.clipboard，
+  // 退回到临时 textarea + execCommand，保证演示时复制按钮一定有反馈
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.top = '-1000px'
+  document.body.appendChild(area)
+  area.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  document.body.removeChild(area)
+  return ok
 }
 
 async function copyTrace() {
@@ -36,15 +62,21 @@ async function copyTrace() {
     steps: props.steps,
     sources: props.sources,
   }
+  const text = JSON.stringify(payload, null, 2)
+  let ok = false
   try {
-    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2))
-    copied.value = true
-    setTimeout(() => {
-      copied.value = false
-    }, 1500)
+    await navigator.clipboard.writeText(text)
+    ok = true
   } catch {
-    copied.value = false
+    ok = fallbackCopy(text)
   }
+
+  copied.value = ok
+  failed.value = !ok
+  setTimeout(() => {
+    copied.value = false
+    failed.value = false
+  }, 1500)
 }
 </script>
 
@@ -58,7 +90,7 @@ async function copyTrace() {
         <template v-if="traceId"> · {{ traceId }}</template>
       </span>
       <button type="button" class="agent-trace__copy" @click="copyTrace">
-        {{ copied ? '已复制' : '复制轨迹' }}
+        {{ copied ? '已复制' : failed ? '复制失败' : '复制轨迹' }}
       </button>
     </header>
 
@@ -93,6 +125,9 @@ async function copyTrace() {
           rel="noopener noreferrer"
         >
           {{ source.title || source.url }}
+        </a>
+        <a v-else-if="isFile(source.url)" class="agent-trace__file" :href="source.url" download>
+          ↓ {{ source.title || '下载文件' }}
         </a>
         <span v-else class="agent-trace__note">{{ source.title || '项目知识库' }}</span>
       </template>

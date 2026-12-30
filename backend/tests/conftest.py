@@ -37,9 +37,15 @@ class FakeChatClient:
 
 @pytest.fixture(autouse=True)
 def offline_env(monkeypatch, tmp_path):
-    """为每个用例提供假密钥和独立数据库，避免读取真实 .env 或联网。"""
+    """为每个用例提供假密钥和独立数据库，避免读取真实 .env 或联网。
+
+    切到临时目录再构造配置：pydantic-settings 读的是当前目录下的 ``.env``，
+    换目录后开发者本机的密钥、搜索配置就不会渗进测试，断言才稳定。
+    """
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CHATBOT_API_KEY", "test-key")
     monkeypatch.setenv("CHATBOT_DB_PATH", str(tmp_path / "settings.db"))
+    monkeypatch.delenv("CHATBOT_SEARCH_API_KEY", raising=False)
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

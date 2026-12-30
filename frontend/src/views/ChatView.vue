@@ -47,7 +47,8 @@ watch(
       await ensureRoute()
       return
     }
-    if (id !== chat.activeId) await chat.loadMessages(id)
+    // 消息为空时也重新拉一次：删除会话后会出现「路由已指向某会话但内容为空」的情况
+    if (id !== chat.activeId || !chat.messages.length) await chat.loadMessages(id)
   },
 )
 
@@ -61,9 +62,14 @@ async function createSession() {
 }
 
 async function deleteSession(id) {
+  // 删的不是当前会话：列表少一项即可，不要跳转，也不影响正在看的消息
+  const wasActive = id === chat.activeId
   await chat.removeSession(id)
-  if (chat.activeId) {
-    await router.replace({ name: 'chat', params: { sessionId: chat.activeId } })
+  if (!wasActive) return
+
+  const next = chat.sessions[0]?.id
+  if (next) {
+    await router.replace({ name: 'chat', params: { sessionId: next } })
   } else {
     const created = chat.createSession()
     await router.replace({ name: 'chat', params: { sessionId: created } })
@@ -94,9 +100,12 @@ async function onSend(text) {
             <span v-if="chat.activeId">· {{ chat.activeId }}</span>
           </p>
         </div>
-        <span class="badge" :class="{ 'badge--agent': chat.agentMode }">
-          {{ chat.agentMode ? 'Agent 模式' : '普通模式' }}
-        </span>
+        <div class="chat__head-actions">
+          <span class="badge" :class="{ 'badge--agent': chat.agentMode }">
+            {{ chat.agentMode ? 'Agent 模式' : '普通模式' }}
+          </span>
+          <a class="chat__docs" href="/docs" target="_blank" rel="noopener">接口文档</a>
+        </div>
       </header>
 
       <MessageList

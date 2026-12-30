@@ -48,8 +48,8 @@ export async function streamChat({ sessionId, message, signal, onDelta }) {
 /**
  * Agent 轨迹的 SSE 请求。
  *
- * 后端按事件推送 step_start / step_end / done / error，
- * 前端可以实时渲染「正在搜索」「正在计算」等状态。
+ * 后端按事件推送 step_start / step_end / answer_delta / done / error，
+ * 前端可以实时渲染「正在搜索」「正在计算」以及逐字出现的最终回答。
  */
 export async function streamAgent({ sessionId, message, signal, onEvent }) {
   let response

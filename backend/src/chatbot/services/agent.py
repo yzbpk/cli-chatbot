@@ -10,8 +10,12 @@
 工具执行失败不会向上抛异常，而是把错误作为工具结果回传给模型，
 由模型决定如何向用户解释，接口层因此不会返回 500。
 
-``iter_agent`` 以事件流的形式产出 ``step_start`` / ``step_end`` / ``done``，
-供 SSE 接口实时展示 Agent 轨迹；``run_agent`` 则是它的同步包装。
+工具清单随配置动态生成：没有配置搜索密钥时不向模型暴露 ``search_web``，
+避免模型调用一个注定失败的工具。
+
+``iter_agent`` 以事件流的形式产出 ``step_start`` / ``step_end`` / ``answer_delta`` / ``done``，
+其中 ``answer_delta`` 是逐字到达的最终回答，``done`` 汇总完整答复、步骤与来源；
+``run_agent`` 是它的同步包装，直接消费事件得到聚合结果。
 """
 
 import json
@@ -23,10 +27,12 @@ from typing import Any
 
 from openai import OpenAI
 
-from chatbot.core.config import Settings
+from chatbot.core.config import Settings, get_settings
 from chatbot.services.calculator import calculate
+from chatbot.services.documents import export_document
+from chatbot.services.llm import complete, stream_reply
 from chatbot.services.notes import search_notes
-from chatbot.services.search import search_web
+from chatbot.services.search import search_configured, search_web
 
 # 工具定义：模型通过这些描述判断什么时候该用哪个工具
 SEARCH_TOOL: dict[str, Any] = {
@@ -75,7 +81,45 @@ NOTES_TOOL: dict[str, Any] = {
     },
 }
 
-TOOLS = [SEARCH_TOOL, CALCULATOR_TOOL, NOTES_TOOL]
+DOCUMENT_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "generate_document",
+        "description": (
+            "把内容生成为可下载的 Word 文档或 PPT 演示文稿。"
+            "用户要求写报告、总结、方案、作业、文档或做 PPT/幻灯片时使用。"
+            "content 用 Markdown：以 # 开头写小节标题，以 - 开头写要点，其余为段落。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "format": {
+                    "type": "string",
+                    "enum": ["docx", "pptx"],
+                    "description": "docx 生成 Word，pptx 生成 PPT",
+                },
+                "title": {"type": "string", "description": "文档标题或 PPT 封面标题"},
+                "content": {
+                    "type": "string",
+                    "description": "正文，Markdown 结构：# 小节标题，- 要点，普通行作为段落",
+                },
+            },
+            "required": ["format", "title", "content"],
+        },
+    },
+}
+
+
+def build_tools(settings: Settings) -> list[dict[str, Any]]:
+    """按当前配置生成工具清单。
+
+    没有搜索密钥时不向模型暴露 ``search_web``：模型看不到的工具不会去调用，
+    既少一轮无效请求，也不会因为工具必然失败而给出「搜索不到」的回答。
+    """
+    tools = [CALCULATOR_TOOL, NOTES_TOOL, DOCUMENT_TOOL]
+    if search_configured(settings):
+        tools.insert(0, SEARCH_TOOL)
+    return tools
 
 # 超过最大轮数后追加的收口指令
 FORCE_ANSWER_PROMPT = "请基于已有结果直接回答，不要再调用工具。"
@@ -130,11 +174,21 @@ def _tool_type(name: str) -> str:
         "search_web": "search",
         "calculate": "calculator",
         "search_notes": "notes",
+        "generate_document": "document",
     }.get(name, "unknown")
 
 
+# 代码里真实实现的工具；模型给出的其它名字一律按「未知工具」处理
+KNOWN_TOOL_NAMES = {"search_web", "calculate", "search_notes", "generate_document"}
+
+
 def _query_of(name: str, arguments: dict[str, Any]) -> str:
-    key = "expression" if name == "calculate" else "query"
+    if name == "calculate":
+        key = "expression"
+    elif name == "generate_document":
+        key = "title"
+    else:
+        key = "query"
     return str(arguments.get(key) or "").strip()
 
 
@@ -143,8 +197,13 @@ def _execute_tool(
     arguments: dict[str, Any],
     search_fn,
     notes_fn,
+    enabled: set[str] | None = None,
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
-    """执行一次工具调用，返回工具结果与可观测的步骤记录。"""
+    """执行一次工具调用，返回工具结果与可观测的步骤记录。
+
+    ``enabled`` 为本轮真实暴露给模型的工具名集合；模型偶尔会「凭空」调用
+    未启用的工具，这里直接回一条错误结果让模型改口，而不是去发一次注定失败的请求。
+    """
     started = time.perf_counter()
     step: dict[str, Any] = {
         "type": _tool_type(name),
@@ -156,7 +215,15 @@ def _execute_tool(
         "duration_ms": 0,
     }
 
-    if name == "search_web":
+    if name not in KNOWN_TOOL_NAMES:
+        results = [{"error": f"未知工具：{name}"}]
+        step["status"] = "error"
+        step["detail"] = "未知工具"
+    elif enabled is not None and name not in enabled:
+        results = [{"error": f"工具未启用：{name}"}]
+        step["status"] = "error"
+        step["detail"] = "工具未启用"
+    elif name == "search_web":
         query = step["query"]
         if not query:
             results: list[dict[str, str]] = [{"error": "搜索关键词为空"}]
@@ -200,10 +267,19 @@ def _execute_tool(
         step["count"] = len(valid)
         step["detail"] = f"{len(valid)} 段命中" if step["status"] == "ok" else "知识库查询失败"
 
-    else:
-        results = [{"error": f"未知工具：{name}"}]
-        step["status"] = "error"
-        step["detail"] = "未知工具"
+    elif name == "generate_document":
+        results = export_document(
+            str(arguments.get("format") or "docx"),
+            str(arguments.get("title") or ""),
+            str(arguments.get("content") or ""),
+            get_settings().files_dir,
+        )
+        if results and results[0].get("error"):
+            step["status"] = "error"
+            step["detail"] = results[0]["error"]
+        else:
+            step["count"] = 1
+            step["detail"] = results[0].get("summary", "")
 
     step["duration_ms"] = round((time.perf_counter() - started) * 1000)
     return results, step
@@ -216,14 +292,17 @@ def iter_agent(
     search=None,
     notes=None,
 ) -> Iterator[dict[str, Any]]:
-    """执行 Agent 循环，按事件流产出步骤开始、步骤结束与最终结果。"""
+    """执行 Agent 循环，按事件流产出步骤开始、步骤结束、回答增量与最终结果。"""
     search_fn = search or search_web
     notes_fn = notes or search_notes
     conversation: list[dict[str, Any]] = list(messages)
+    tools = build_tools(settings)
+    enabled = {item["function"]["name"] for item in tools}
     steps: list[dict[str, Any]] = []
     sources: dict[str, dict[str, str]] = {}
     trace_id = uuid.uuid4().hex[:12]
     started = time.perf_counter()
+    used_tool = False
 
     def done(reply: str) -> dict[str, Any]:
         return {
@@ -236,13 +315,8 @@ def iter_agent(
         }
 
     for _ in range(settings.agent_max_steps):
-        response = client.chat.completions.create(
-            model=settings.model,
-            temperature=settings.temperature,
-            messages=conversation,
-            tools=TOOLS,
-            tool_choice="auto",
-        )
+        # 决策轮：非流式请求，模型要么给出最终回答，要么给出工具调用
+        response = complete(client, conversation, settings, tools=tools)
         message = response.choices[0].message
         tool_calls = getattr(message, "tool_calls", None) or []
 
@@ -250,9 +324,15 @@ def iter_agent(
             reply = (message.content or "").strip()
             if not reply:
                 raise AgentError("模型返回了空回复")
-            yield done(reply)
-            return
+            if not used_tool:
+                # 没用到工具：这一轮就是最终回答，直接作为增量下发，不必再请求一次
+                yield {"event": "answer_delta", "trace_id": trace_id, "delta": reply}
+                yield done(reply)
+                return
+            # 用过工具：丢弃这一轮结果，改用流式请求重新生成，让用户看到逐字输出
+            break
 
+        used_tool = True
         conversation.append(_assistant_message(message))
 
         for call in tool_calls:
@@ -269,14 +349,15 @@ def iter_agent(
                 },
             }
 
-            results, step = _execute_tool(name, arguments, search_fn, notes_fn)
+            results, step = _execute_tool(name, arguments, search_fn, notes_fn, enabled)
             steps.append(step)
             yield {"event": "step_end", "trace_id": trace_id, "step": step}
 
             # 同一 URL 只保留一次，来源按出现顺序排列
             for item in results:
                 url = str(item.get("url") or "")
-                if url.startswith(("http://", "https://", "notes://")) and url not in sources:
+                allowed = url.startswith(("http://", "https://", "notes://", "/files/"))
+                if allowed and url not in sources:
                     sources[url] = {"title": item.get("title", ""), "url": url}
 
             conversation.append(
@@ -286,15 +367,17 @@ def iter_agent(
                     "content": json.dumps(results, ensure_ascii=False),
                 }
             )
+    else:
+        # 轮数用尽：追加强制收口指令，且最终请求不再提供工具
+        conversation.append({"role": "user", "content": FORCE_ANSWER_PROMPT})
 
-    # 轮数用尽：强制收口，且不再提供工具
-    conversation.append({"role": "user", "content": FORCE_ANSWER_PROMPT})
-    final = client.chat.completions.create(
-        model=settings.model,
-        temperature=settings.temperature,
-        messages=conversation,
-    )
-    reply = (final.choices[0].message.content or "").strip()
+    # 最终回答走流式：逐段下发 answer_delta，done 时给出完整文本
+    pieces: list[str] = []
+    for piece in stream_reply(client, conversation, settings):
+        pieces.append(piece)
+        yield {"event": "answer_delta", "trace_id": trace_id, "delta": piece}
+
+    reply = "".join(pieces).strip()
     if not reply:
         raise AgentError("模型返回了空回复")
     yield done(reply)
